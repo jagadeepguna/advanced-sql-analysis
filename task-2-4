@@ -1,0 +1,246 @@
+
+CREATE DATABASE Advanced_Sales_DB;
+
+USE Advanced_Sales_DB;
+
+-- Create Customers table
+CREATE TABLE Customers (
+    CustomerID INT PRIMARY KEY,
+    CustomerName VARCHAR(100),
+    Region VARCHAR(50)
+);
+
+-- Create Orders table
+CREATE TABLE Orders (
+    OrderID INT PRIMARY KEY,
+    CustomerID INT,
+    OrderDate DATE,
+    Amount DECIMAL(10,2),
+    FOREIGN KEY (CustomerID)
+        REFERENCES Customers(CustomerID)
+);
+
+-- Insert customer records
+INSERT INTO Customers VALUES
+(1, 'Arun', 'South'),
+(2, 'Bala', 'North'),
+(3, 'Charan', 'South'),
+(4, 'Deepa', 'East'),
+(5, 'Priya', 'West');
+
+-- Insert sales records
+INSERT INTO Orders VALUES
+(101, 1, '2025-01-10', 5000),
+(102, 2, '2025-01-15', 3000),
+(103, 3, '2025-02-05', 7000),
+(104, 1, '2025-02-20', 4000),
+(105, 4, '2025-03-10', 6000),
+(106, 2, '2025-03-15', 5000),
+(107, 5, '2025-04-05', 8000),
+(108, 3, '2025-04-15', 3000),
+(109, 1, '2025-05-10', 9000),
+(110, 4, '2025-05-20', 4000),
+(111, 2, '2025-06-10', 7000),
+(112, 5, '2025-06-20', 5000);
+
+-- Check the tables
+SELECT * FROM Customers;
+SELECT * FROM Orders;
+SELECT
+    c.CustomerName,
+    SUM(o.Amount) AS TotalSales,
+    RANK() OVER (
+        ORDER BY SUM(o.Amount) DESC
+    ) AS SalesRank
+FROM Customers c
+JOIN Orders o
+    ON c.CustomerID = o.CustomerID
+GROUP BY c.CustomerID, c.CustomerName;
+WITH CustomerSales AS (
+    SELECT
+        c.CustomerName,
+        c.Region,
+        SUM(o.Amount) AS TotalSales
+    FROM Customers c
+    JOIN Orders o
+        ON c.CustomerID = o.CustomerID
+    GROUP BY c.CustomerID, c.CustomerName, c.Region
+),
+RankedCustomers AS (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY Region
+            ORDER BY TotalSales DESC
+        ) AS RankNo
+    FROM CustomerSales
+)
+SELECT *
+FROM RankedCustomers
+WHERE RankNo <= 2;
+WITH MonthlySales AS (
+    SELECT
+        DATE_FORMAT(OrderDate, '%Y-%m') AS SalesMonth,
+        SUM(Amount) AS TotalSales
+    FROM Orders
+    GROUP BY DATE_FORMAT(OrderDate, '%Y-%m')
+)
+SELECT *,
+    SUM(TotalSales) OVER (
+        ORDER BY SalesMonth
+    ) AS RunningTotal
+FROM MonthlySales;
+WITH MonthlySales AS (
+    SELECT
+        DATE_FORMAT(OrderDate, '%Y-%m') AS SalesMonth,
+        SUM(Amount) AS TotalSales
+    FROM Orders
+    GROUP BY DATE_FORMAT(OrderDate, '%Y-%m')
+),
+SalesGrowth AS (
+    SELECT *,
+        LAG(TotalSales) OVER (
+            ORDER BY SalesMonth
+        ) AS PreviousSales
+    FROM MonthlySales
+)
+SELECT *,
+    ROUND(
+        (TotalSales - PreviousSales)
+        / NULLIF(PreviousSales, 0) * 100,
+        2
+    ) AS GrowthPercentage
+FROM SalesGrowth;
+WITH FirstPurchase AS (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY CustomerID
+            ORDER BY OrderDate
+        ) AS RowNum
+    FROM Orders
+)
+SELECT
+    CustomerID,
+    OrderID,
+    OrderDate,
+    Amount
+FROM FirstPurchase
+WHERE RowNum = 1;
+WITH CustomerCohort AS (
+    SELECT
+        CustomerID,
+        MIN(OrderDate) AS FirstPurchaseDate
+    FROM Orders
+    GROUP BY CustomerID
+)
+SELECT
+    CustomerID,
+    FirstPurchaseDate,
+    DATE_FORMAT(
+        FirstPurchaseDate,
+        '%Y-%m'
+    ) AS CohortMonth
+FROM CustomerCohort;
+WITH FirstPurchase AS (
+    SELECT
+        CustomerID,
+        MIN(OrderDate) AS FirstDate
+    FROM Orders
+    GROUP BY CustomerID
+),
+CustomerActivity AS (
+    SELECT DISTINCT
+        o.CustomerID,
+        DATE_FORMAT(f.FirstDate, '%Y-%m') AS CohortMonth,
+        DATE_FORMAT(o.OrderDate, '%Y-%m') AS ActivityMonth,
+        TIMESTAMPDIFF(
+            MONTH,
+            f.FirstDate,
+            o.OrderDate
+        ) AS MonthNumber
+    FROM Orders o
+    JOIN FirstPurchase f
+        ON o.CustomerID = f.CustomerID
+),
+CohortSize AS (
+    SELECT
+        CohortMonth,
+        COUNT(*) AS TotalCustomers
+    FROM FirstPurchase
+    GROUP BY DATE_FORMAT(FirstDate, '%Y-%m')
+),
+Retention AS (
+    SELECT
+        CohortMonth,
+        MonthNumber,
+        COUNT(DISTINCT CustomerID) AS ActiveCustomers
+    FROM CustomerActivity
+    GROUP BY CohortMonth, MonthNumber
+)
+SELECT
+    r.CohortMonth,
+    r.MonthNumber,
+    r.ActiveCustomers,
+    c.TotalCustomers,
+    ROUND(
+        r.ActiveCustomers * 100.0 /
+        c.TotalCustomers,
+        2
+    ) AS RetentionPercentage
+FROM Retention r
+JOIN CohortSize c
+    ON r.CohortMonth = c.CohortMonth
+ORDER BY r.CohortMonth, r.MonthNumber;
+WITH CustomerOrders AS (
+    SELECT
+        CustomerID,
+        COUNT(*) AS TotalOrders
+    FROM Orders
+    GROUP BY CustomerID
+)
+SELECT
+    CustomerID,
+    TotalOrders,
+    CASE
+        WHEN TotalOrders >= 4 THEN 'Frequent Buyer'
+        WHEN TotalOrders >= 2 THEN 'Regular Buyer'
+        ELSE 'Occasional Buyer'
+    END AS CustomerCategory
+FROM CustomerOrders;
+WITH CustomerSpending AS (
+    SELECT
+        c.CustomerID,
+        c.CustomerName,
+        SUM(o.Amount) AS TotalSpending
+    FROM Customers c
+    JOIN Orders o
+        ON c.CustomerID = o.CustomerID
+    GROUP BY c.CustomerID, c.CustomerName
+)
+SELECT *,
+    CASE
+        WHEN TotalSpending >= 15000
+            THEN 'High Value'
+        WHEN TotalSpending >= 10000
+            THEN 'Medium Value'
+        ELSE 'Low Value'
+    END AS CustomerSegment
+FROM CustomerSpending;
+WITH PurchaseGaps AS (
+    SELECT
+        CustomerID,
+        OrderDate,
+        LAG(OrderDate) OVER (
+            PARTITION BY CustomerID
+            ORDER BY OrderDate
+        ) AS PreviousPurchase
+    FROM Orders
+)
+SELECT
+    CustomerID,
+    OrderDate,
+    PreviousPurchase,
+    DATEDIFF(
+        OrderDate,
+        PreviousPurchase
+    ) AS DaysBetweenPurchases
+FROM PurchaseGaps;
